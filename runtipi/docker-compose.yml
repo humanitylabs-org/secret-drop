@@ -14,7 +14,7 @@ services:
     mem_limit: 256m
     environment:
       WIZARD_APP: secret-drop
-      APP_VERSION: 0.1.1
+      APP_VERSION: 0.1.2
       FRONT_PORT: '8792'
       UPSTREAM_HOST: secret-drop-engine
       UPSTREAM_PORT: '8792'
