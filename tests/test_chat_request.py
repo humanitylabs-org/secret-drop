@@ -83,7 +83,7 @@ class ChatRequest(unittest.TestCase):
         rid = self.made["request_id"]
         sealed = sealed or seal(self.public, f"wizard-secret-drop/v1/pickup|{rid}", self.made["pickup_secret"])
         args = [a for r in (*relays, self.relay) for a in ("--relay", r)]
-        return subprocess.run([sys.executable, str(self.tmp / "chat_request.py"), *args, "--request-id", rid, "--key", key, "--sealed", sealed,
+        return subprocess.run([sys.executable, str(self.tmp / "chat_request.py"), *args, "--request-id", rid, "--key", key, f"--sealed={sealed}",
                                "--key-file", str(self.key), "--state", str(self.tmp / "r.json")], capture_output=True, text=True)
 
     def run_client(self, *args: str) -> dict:
@@ -114,6 +114,11 @@ class ChatRequest(unittest.TestCase):
         out = self.run_client("pickup", "--state", str(state), "--write-env", str(self.tmp / ".env"))
         self.assertEqual(out["value_sha256_prefix"], hashlib.sha256(b"dummy-value-123").hexdigest()[:12])
         self.assertEqual((self.tmp / ".env").read_text(), "DUMMY_API_KEY='dummy-value-123'\n")
+
+    def test_a_block_that_starts_with_a_dash(self):
+        info = f"wizard-secret-drop/v1/pickup|{self.made['request_id']}"
+        sealed = next(s for s in iter(lambda: seal(self.public, info, self.made["pickup_secret"]), None) if s.startswith("-"))
+        self.assertEqual(self.accept(sealed=sealed).returncode, 0)
 
     def test_a_block_for_another_request_or_a_wrong_name_is_refused(self):
         wrong = seal(self.public, "wizard-secret-drop/v1/pickup|" + "0" * 64, self.made["pickup_secret"])
