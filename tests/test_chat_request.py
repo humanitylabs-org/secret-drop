@@ -98,6 +98,11 @@ class ChatRequest(unittest.TestCase):
             urllib.request.urlopen(urllib.request.Request(self.relay + "/chat_request.py", data=b"{}", method="POST"), timeout=5)
         self.assertEqual(post.exception.code, 404)
 
+    def test_served_skill_is_this_version(self):
+        served = urllib.request.urlopen(self.relay + "/SKILL.md", timeout=5).read()
+        self.assertEqual(served, (ROOT / "SKILL.md").read_bytes())
+        self.assertIn(b'FILES["/SKILL.md"]', (ROOT / "runtipi" / "docker-compose.yml").read_bytes())
+
     def test_sealed_request_is_picked_up_with_the_existing_client(self):
         done = self.accept(relays=(f"http://127.0.0.1:{free_port()}",))  # an address that is not reachable from here
         self.assertEqual(done.returncode, 0, done.stderr)
