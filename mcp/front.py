@@ -24,6 +24,7 @@ MCP_TOKEN = os.environ.get("MCP_TOKEN", "")  # when set, /mcp needs Authorizatio
 MAX_HEAD = 65536
 MAX_BODY = 1 << 20
 TOOLS = {}
+FILES = {}  # path -> text this front serves itself (GET), e.g. a helper script of the app
 REQUEST = contextvars.ContextVar("request", default={})  # headers of the current /mcp call
 
 
@@ -97,6 +98,17 @@ async def respond(writer, code, obj=None, extra=""):
         writer.close()
 
 
+async def serve_file(writer, method, text):
+    body = text.encode()
+    head = ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" % len(body))
+    writer.write(head.encode() + (b"" if method == "HEAD" else body))
+    try:
+        await writer.drain()
+    finally:
+        writer.close()
+
+
 async def mcp(reader, writer, method, rest):
     headers = {}
     for line in rest.decode("latin-1").split("\r\n"):
@@ -154,6 +166,8 @@ async def handle(reader, writer):
     path = parts[1].split("?", 1)[0] if len(parts) >= 3 else ""
     if path == MCP_PATH:
         return await mcp(reader, writer, parts[0], rest)
+    if path in FILES and parts[0] in ("GET", "HEAD"):
+        return await serve_file(writer, parts[0], FILES[path])
     if not UP_HOST:
         return await respond(writer, 404, {"error": "not found"})
     try:
