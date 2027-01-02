@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Takes over a credential request that WizardOS chat shows as a card (issue 3).
+"""Takes over a credential request that the agent made with a tool of the Wizard gateway.
 
-The agent's gateway tool `wizard_secret_request` makes the request and gives the agent an id and a sealed
+For a card in WizardOS chat (issue 3) the tool `wizard_secret_request` gives the agent an id and a sealed
 block: the request's pickup secret, encrypted (HPKE) to the agent's own public key, so it is never readable in
-the model's context. This script opens the block locally and writes the same private request file that
+the model's context. For a link the app's own tool `request_secret` gives the pickup secret itself, which opens
+nothing without the agent's private key. This script writes the same private request file that
 `secret_drop_client.py create` writes. `wait`, `pickup` and `cancel` of that client then work on it unchanged.
 
 Keep it beside secret_drop_client.py. Prints no secret.
@@ -23,14 +24,16 @@ import secret_drop_client as client
 PICKUP_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
-def accept(relays: list[str], request_id: str, key: str, sealed: str, key_file: Path, state_path: Path) -> dict:
+def accept(relays: list[str], request_id: str, key: str, sealed: str | None, key_file: Path, state_path: Path,
+           pickup: str | None = None) -> dict:
     if not client.REQUEST_ID_RE.fullmatch(request_id) or not client.ENV_KEY_RE.fullmatch(key):
         raise client.ClientError("The request id or key name is not valid. Copy the whole command again.")
     private = client.load_private(key_file)
-    blob = client.unb64u(sealed)
-    pickup = client.decrypt(private, f"{client.INFO_PREFIX}/pickup|{request_id}", blob[:32], blob[32:])
-    if not PICKUP_RE.fullmatch(pickup):
-        raise client.ClientError("The sealed block is not a pickup secret.")
+    if sealed:
+        blob = client.unb64u(sealed)
+        pickup = client.decrypt(private, f"{client.INFO_PREFIX}/pickup|{request_id}", blob[:32], blob[32:])
+    if not PICKUP_RE.fullmatch(pickup or ""):
+        raise client.ClientError("That is not a pickup secret. Copy the whole command again.")
     failure = client.ClientError("Pass --relay.")
     for relay in (client.normalize_relay(url) for url in relays):
         try:
@@ -57,12 +60,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--relay", action="append", required=True, help="Secret Drop address; repeat it, the first that answers is used")
     parser.add_argument("--request-id", required=True)
     parser.add_argument("--key", required=True, help="env var name the request fills")
-    parser.add_argument("--sealed", required=True, help="the sealed block from wizard_secret_request")
+    secret = parser.add_mutually_exclusive_group(required=True)
+    secret.add_argument("--sealed", help="the sealed block from wizard_secret_request")
+    secret.add_argument("--pickup-secret", help="pickup_secret from request_secret")
     parser.add_argument("--key-file", type=Path, required=True, help="the private key whose public key made the request")
     parser.add_argument("--state", type=Path, required=True, help="private request file to write")
     args = parser.parse_args(argv)
     try:
-        out = accept(args.relay, args.request_id, args.key, args.sealed, args.key_file, args.state)
+        out = accept(args.relay, args.request_id, args.key, args.sealed, args.key_file, args.state, args.pickup_secret)
     except client.ClientError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inline mcp/front.py + mcp/tools.py into the MCP front service's `command` in runtipi/docker-compose.yml.
+"""Inline mcp/front.py + mcp/gateway.py + mcp/tools.py into the MCP front service's `command` in runtipi/docker-compose.yml.
 
 Usage: python3 mcp/inline.py [--check]
 The front runs on a stock, digest-pinned python image, so the app needs no image build or registry.
@@ -11,7 +11,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 compose = root / "runtipi" / "docker-compose.yml"
-src = (root / "mcp" / "front.py").read_text() + "\n\n# ---- tools for this app ----\n" + (root / "mcp" / "tools.py").read_text()
+src = (root / "mcp" / "front.py").read_text() + "\n\n# ---- who is calling ----\n" + (root / "mcp" / "gateway.py").read_text()
+src += "\n\n# ---- tools for this app ----\n" + (root / "mcp" / "tools.py").read_text()
 # The front serves these as they are: the chat card's helper, and this version's skill (the relay image has an older one).
 src += "\n\n"
 for name in ("chat_request.py", "SKILL.md"):

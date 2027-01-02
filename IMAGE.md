@@ -7,7 +7,9 @@ Single-file client: [`client.py`](client.py) (served at `GET /client.py`).
 ## Flow
 
 1. Agent: `client.py keygen` (X25519 private key, 0600, path chosen by the agent).
-2. Agent: `client.py create` → `POST /api/v1/requests {label, key, requester, public_key, ttl_minutes}`.
+2. Agent: the gateway tool `request_secret`, or with the owner's agent token `client.py create` → `POST /api/v1/requests
+   {label, key, requester, public_key, ttl_minutes}`. The MCP front asks for a Wizard key or that token first and fills in
+   `requester` from the key (`mcp/gateway.py`).
    Relay returns `request_url` (`http://host:8792/#c=<capability>`) and a separate `pickup_secret`.
    It stores only `SHA-256(capability)` (the request id), `SHA-256(pickup_secret)`, metadata and the public key.
 3. Human opens the link. The page reads the fragment (never sent to the server in a request line,
