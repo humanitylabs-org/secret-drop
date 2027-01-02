@@ -1,5 +1,5 @@
-"""Wizard MCP front: serves this app's MCP tools at /mcp and passes every other request,
-byte for byte, to the app behind it (HTTP, streaming and WebSockets alike).
+"""Wizard MCP front: serves this app's MCP tools at /mcp, checks who makes a request for a secret, and passes every
+other request on to the relay behind it, one per connection.
 Stdlib only, so it runs on a stock python image with no build step.
 Generated from the app repo's mcp/ folder; edit there, then run mcp/inline.py."""
 import asyncio
@@ -25,6 +25,7 @@ MCP_TOKEN = os.environ.get("MCP_TOKEN", "")  # when set, /mcp needs Authorizatio
 MAX_HEAD = 65536
 MAX_BODY = 1 << 20
 REQUEST_LINE = re.compile(rb"[A-Z]+ [!-~]+ HTTP/1\.[01]")
+HEADER_LINE = re.compile(rb"[A-Za-z0-9_!#%&'*+.^`|~-]+:[\t -~\x80-\xff]*")
 TOOLS = {}
 CALLER = contextvars.ContextVar("caller", default=None)  # the name its key gives the caller (gateway.py)
 ROUTES = {}  # (method, path) -> async fn(reader, writer, headers): a request the front answers itself
@@ -177,7 +178,7 @@ async def handle(reader, writer):
         return
     line, _, rest = head.partition(b"\r\n")
     # Only a plain request, so the relay behind this can't read another path in it than the one checked here.
-    if not REQUEST_LINE.fullmatch(line) or b"\n" in head.replace(b"\r\n", b"") or b"\r" in head.replace(b"\r\n", b""):
+    if not REQUEST_LINE.fullmatch(line) or not all(HEADER_LINE.fullmatch(h) for h in rest.split(b"\r\n") if h):
         return await respond(writer, 400, {"error": "bad_request"})
     parts = line.decode("latin-1").split(" ")
     path = "/" + parts[1].split("?", 1)[0].lstrip("/")
@@ -197,7 +198,8 @@ async def handle(reader, writer):
     # keep-alive connection. The relay has no WebSockets, so this holds for an upgrade too.
     lines = head.decode("latin-1").split("\r\n")
     lines = [l for l in lines if l and not l.lower().startswith(("connection:", "keep-alive:", "upgrade:"))]
-    head = ("\r\n".join(lines) + "\r\nConnection: close\r\n\r\n").encode("latin-1")
+    lines.insert(1, "Connection: close")  # first, so the relay reads it whatever follows
+    head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
     uw.write(head)
     await uw.drain()
     await asyncio.gather(pipe(reader, uw), pipe(ur, writer))

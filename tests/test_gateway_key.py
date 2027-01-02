@@ -115,9 +115,12 @@ class NoToken(GatewayKey):
         rest = b"Host: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
         for line in (b"POST  /api/v1/requests HTTP/1.1", b"POST\t/api/v1/requests HTTP/1.1", b"POST /api/v1/requests\x0b HTTP/1.1"):
             self.assertIn(b" 400 ", self.raw(line + b"\r\n" + rest).split(b"\r\n")[0])
-        # A second request behind one that passes, and one hidden in a bare newline.
-        first = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: x\r\nConnection: keep-alive\r\n\r\n"
-        self.assertNotIn(b"request_url", self.raw(first + b"POST /api/v1/requests HTTP/1.1\r\n" + rest))
+        # A second request behind one that passes: an upgrade, and lines that make the relay stop reading headers.
+        for more in (b"Upgrade: x\r\nConnection: keep-alive", b"X : y", b" X: y", b"no colon", b": y", b"X\x0b: y", b"X: \x85y", b"Connection : keep-alive"):
+            first = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n" + more + b"\r\n\r\n"
+            answer = self.raw(first + b"POST /api/v1/requests HTTP/1.1\r\n" + rest)
+            self.assertEqual((answer.count(b"HTTP/1."), b"request_url" in answer), (1, False), (more, answer))
+        # And one hidden behind a bare newline.
         self.assertNotIn(b"request_url", self.raw(b"GET /health HTTP/1.1\nHost: x\n\nPOST /api/v1/requests HTTP/1.1\r\n" + rest))
 
     def test_the_owner_sees_the_name_the_key_gives(self):

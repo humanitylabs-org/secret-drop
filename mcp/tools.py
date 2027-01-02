@@ -3,7 +3,7 @@
 # exists on the agent's side. That is the whole point of Secret Drop.
 
 
-API_TOKEN = os.environ.get("SECRET_DROP_API_TOKEN", "")  # the owner's token for agents outside the box, when he set one
+API_TOKEN = os.environ.get("SECRET_DROP_API_TOKEN", "").strip()  # the owner's token for agents outside the box, when he set one
 CREATE_PATH = "/api/v1/requests"
 MAX_CREATE = 16 * 1024
 
