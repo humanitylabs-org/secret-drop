@@ -1,7 +1,7 @@
 ---
 name: secret-drop-request
 description: Use when you need an API key, token, or password from a human. Get it via a one-time encrypted Secret Drop link, never chat.
-version: 0.1.1
+version: 0.1.3
 author: Humanity Labs
 license: MIT
 platforms: [linux, macos]
@@ -60,26 +60,44 @@ curl -fsS "$RELAY/chat_request.py" -o ~/.secret-drop/chat_request.py   # once, b
 3. Put `reply_line` alone on its own line in your final reply, with one sentence on why you need the value, and end your turn.
 4. The person's next message says it is submitted. Then `pickup` as in section 4. If the card expired, ask again with a new one only when you still need it.
 
-## 3. Create the request
+## 3. Create the request (a link)
 
-`--key` is the env var you want to fill. It must be uppercase and end in `_API_KEY`, `_TOKEN`, `_SECRET`,
-`_PASSWORD`, `_PASS`, `_URL`, `_URI` or `_CREDENTIAL`. `--requester` is how you are shown to the human.
+Use the app's `request_secret` tool from the Wizard gateway. `key` is the env var you want to fill. It must be
+uppercase and end in `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASS`, `_URL`, `_URI` or `_CREDENTIAL`.
+`public_key` is what `keygen` printed. You can't name yourself: the page shows your agent name from WizardOS.
+Calling the relay's address directly to make a request is refused (`gateway_grant_required`).
+
+Then write your private request file from the answer. The pickup secret opens nothing without your private key, but
+keep it out of your replies.
+
+```bash
+curl -fsS "$RELAY/chat_request.py" -o ~/.secret-drop/chat_request.py   # once, beside secret_drop_client.py
+python ~/.secret-drop/chat_request.py --relay "$RELAY" --request-id <request_id> --key OPENAI_API_KEY \
+  --pickup-secret=<pickup_secret> --key-file ~/.secret-drop/agent.key --state ~/.secret-drop/openai.request.json
+```
+
+`request_url` can start with an address that only this box knows (`127.0.0.1`, `secret-drop`). Then put the address the
+person can open in its place and keep everything from `/#c=` on.
+
+Default lifetime is 2 hours (`ttl_minutes`, 5 to 300). Creating a new request for the same key with the
+same agent key replaces the older pending link (it shows "Replaced").
+
+**An agent outside the box** has no gateway tools. The owner sets an Agent API token in Secret Drop's settings; then
+export it as `SECRET_DROP_API_TOKEN` and use the client:
 
 ```bash
 python ~/.secret-drop/secret_drop_client.py create --relay "$RELAY" \
   --key-file ~/.secret-drop/agent.key \
-  --key OPENAI_API_KEY --label "OpenAI API key" --requester "Hermes on demobox" \
+  --key OPENAI_API_KEY --label "OpenAI API key" --requester "Codex on my laptop" \
   --state ~/.secret-drop/openai.request.json
 ```
 
-Default lifetime is 2 hours (`--ttl-minutes`, 5 to 300). Creating a new request for the same key with the
-same agent key replaces the older pending link (it shows "Replaced"). If the relay requires a token, export
-`SECRET_DROP_API_TOKEN` first.
+With a token set, also export it on the box for steps 4 and after: the relay asks every agent's client for it.
 
 Send the human something like:
 
 > Please open this one-time link and paste your OpenAI API key there (not here): <request_url>
-> It shows "Requested by Hermes on demobox", "Saved as OPENAI_API_KEY" and agent key `<fingerprint>`.
+> It shows "Requested by <your agent name>", "Saved as OPENAI_API_KEY" and agent key `<fingerprint>`.
 > It works once and expires at <expires_at_utc>.
 
 ## 4. Wait, then pick up once

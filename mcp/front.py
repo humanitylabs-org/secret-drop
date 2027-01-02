@@ -1,5 +1,5 @@
-"""Wizard MCP front: serves this app's MCP tools at /mcp and passes every other request,
-byte for byte, to the app behind it (HTTP, streaming and WebSockets alike).
+"""Wizard MCP front: serves this app's MCP tools at /mcp, checks who makes a request for a secret, and passes every
+other request on to the relay behind it, one per connection.
 Stdlib only, so it runs on a stock python image with no build step.
 Generated from the app repo's mcp/ folder; edit there, then run mcp/inline.py."""
 import asyncio
@@ -7,6 +7,7 @@ import contextvars
 import base64
 import json
 import os
+import re
 import socket
 import struct
 import time
@@ -23,7 +24,11 @@ MCP_PATH = "/mcp"
 MCP_TOKEN = os.environ.get("MCP_TOKEN", "")  # when set, /mcp needs Authorization: Bearer <token>
 MAX_HEAD = 65536
 MAX_BODY = 1 << 20
+REQUEST_LINE = re.compile(rb"[A-Z]+ [!-~]+ HTTP/1\.[01]")
+HEADER_LINE = re.compile(rb"[A-Za-z0-9_!#%&'*+.^`|~-]+:[\t -~\x80-\xff]*")
 TOOLS = {}
+CALLER = contextvars.ContextVar("caller", default=None)  # the name its key gives the caller (gateway.py)
+ROUTES = {}  # (method, path) -> async fn(reader, writer, headers): a request the front answers itself
 FILES = {}  # path -> text this front serves itself (GET), e.g. a helper script of the app
 REQUEST = contextvars.ContextVar("request", default={})  # headers of the current /mcp call
 
@@ -84,11 +89,11 @@ def rpc(msg):
 
 
 REASONS = {200: "OK", 202: "Accepted", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed",
-           401: "Unauthorized", 413: "Payload Too Large", 502: "Bad Gateway"}
+           401: "Unauthorized", 201: "Created", 411: "Length Required", 413: "Payload Too Large", 415: "Unsupported Media Type", 502: "Bad Gateway"}
 
 
 async def respond(writer, code, obj=None, extra=""):
-    body = b"" if obj is None else json.dumps(obj).encode()
+    body = obj if isinstance(obj, bytes) else b"" if obj is None else json.dumps(obj).encode()
     head = "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n%s\r\n" % (
         code, REASONS.get(code, "OK"), len(body), extra)
     writer.write(head.encode() + body)
@@ -109,12 +114,17 @@ async def serve_file(writer, method, text):
         writer.close()
 
 
-async def mcp(reader, writer, method, rest):
+def read_headers(rest):
     headers = {}
     for line in rest.decode("latin-1").split("\r\n"):
         if ":" in line:
             k, v = line.split(":", 1)
             headers[k.strip().lower()] = v.strip()
+    return headers
+
+
+async def mcp(reader, writer, method, rest):
+    headers = read_headers(rest)
     if MCP_TOKEN:
         import hmac
         if not hmac.compare_digest(headers.get("authorization", "").encode(), ("Bearer " + MCP_TOKEN).encode()):
@@ -126,10 +136,15 @@ async def mcp(reader, writer, method, rest):
         return await respond(writer, 413, {"error": "request too large"})
     body = await reader.readexactly(n) if n else b""
     try:
+        caller = caller_name(headers)  # a key of the gateway or of a connected app (gateway.py)
+    except Refused as e:
+        return await respond(writer, e.status, {"error": e.code, "message": e.message})
+    try:
         msg = json.loads(body or b"{}")
     except ValueError:
         return await respond(writer, 400, err(None, -32700, "parse error"))
     REQUEST.set(headers)
+    CALLER.set(caller)
     batch = msg if isinstance(msg, list) else [msg]
     results = await asyncio.gather(*(asyncio.to_thread(rpc, x) for x in batch if isinstance(x, dict)))
     out = [x for x in results if x]
@@ -162,10 +177,15 @@ async def handle(reader, writer):
         writer.close()
         return
     line, _, rest = head.partition(b"\r\n")
+    # Only a plain request, so the relay behind this can't read another path in it than the one checked here.
+    if not REQUEST_LINE.fullmatch(line) or not all(HEADER_LINE.fullmatch(h) for h in rest.split(b"\r\n") if h):
+        return await respond(writer, 400, {"error": "bad_request"})
     parts = line.decode("latin-1").split(" ")
-    path = parts[1].split("?", 1)[0] if len(parts) >= 3 else ""
+    path = "/" + parts[1].split("?", 1)[0].lstrip("/")
     if path == MCP_PATH:
         return await mcp(reader, writer, parts[0], rest)
+    if (parts[0], path) in ROUTES:
+        return await ROUTES[parts[0], path](reader, writer, read_headers(rest))
     if path in FILES and parts[0] in ("GET", "HEAD"):
         return await serve_file(writer, parts[0], FILES[path])
     if not UP_HOST:
@@ -174,12 +194,12 @@ async def handle(reader, writer):
         ur, uw = await asyncio.open_connection(UP_HOST, UP_PORT)
     except OSError:
         return await respond(writer, 502, {"error": "%s is starting or not reachable" % APP})
-    # One request per proxied connection (unless it is an upgrade such as a WebSocket), so a
-    # later /mcp request can never ride an upstream keep-alive connection.
+    # One request per proxied connection, so a later request can never pass this front unseen on an upstream
+    # keep-alive connection. The relay has no WebSockets, so this holds for an upgrade too.
     lines = head.decode("latin-1").split("\r\n")
-    if not any(l.lower().startswith("upgrade:") for l in lines):
-        lines = [l for l in lines if l and not l.lower().startswith(("connection:", "keep-alive:"))]
-        head = ("\r\n".join(lines) + "\r\nConnection: close\r\n\r\n").encode("latin-1")
+    lines = [l for l in lines if l and not l.lower().startswith(("connection:", "keep-alive:", "upgrade:"))]
+    lines.insert(1, "Connection: close")  # first, so the relay reads it whatever follows
+    head = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
     uw.write(head)
     await uw.drain()
     await asyncio.gather(pipe(reader, uw), pipe(ur, writer))
